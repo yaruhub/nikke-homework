@@ -23,6 +23,15 @@
     },
     "runtimeVersion": {
       "policy": "sdkVersion"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "a0f8143d-3c67-4dfc-be48-2f0c2b38a1b9"
+      }
+    },
+    "owner": "yoruhubs",
+    "updates": {
+      "url": "https://u.expo.dev/a0f8143d-3c67-4dfc-be48-2f0c2b38a1b9"
     }
   }
 }
