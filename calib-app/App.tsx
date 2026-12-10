@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -11,8 +11,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import * as H from './src/humidity';
-import { describe, errorOf, interpolate, parseList } from './src/stats';
+import { rhFromDewPoint } from './src/humidity';
+import { loadSensitivities, saveSensitivities, type Sensitivities } from './src/storage';
+import { FREQUENCIES, GRAVITY, SQRT2, vibrationResult } from './src/vibration';
 
 // ---------- 공통 UI ----------
 
@@ -54,26 +55,6 @@ function Result(props: { label: string; value: string; unit?: string; big?: bool
   );
 }
 
-function Segmented<T extends string>(props: {
-  options: { key: T; label: string }[];
-  value: T;
-  onChange: (k: T) => void;
-}) {
-  return (
-    <View style={s.seg}>
-      {props.options.map((o) => (
-        <Pressable
-          key={o.key}
-          onPress={() => props.onChange(o.key)}
-          style={[s.segItem, props.value === o.key && s.segItemOn]}
-        >
-          <Text style={[s.segText, props.value === o.key && s.segTextOn]}>{o.label}</Text>
-        </Pressable>
-      ))}
-    </View>
-  );
-}
-
 function Card(props: { title: string; children: React.ReactNode; note?: string }) {
   return (
     <View style={s.card}>
@@ -86,179 +67,107 @@ function Card(props: { title: string; children: React.ReactNode; note?: string }
 
 // ---------- 습도 ----------
 
-type HumMode = 'rh' | 'td' | 't';
-
 function HumidityScreen() {
-  const [mode, setMode] = useState<HumMode>('rh');
-  const [kind, setKind] = useState<H.PointKind>('dew');
-  const [t, setT] = useState('25');
-  const [td, setTd] = useState('15');
-  const [rh, setRh] = useState('50');
-  const [p, setP] = useState('1013.25');
-
-  const T = num(t), TD = num(td), RH = num(rh), P = num(p) * 100;
-
-  let rhOut = NaN, tdOut = NaN, tfOut = NaN, tOut = NaN, e = NaN, temp = NaN;
-  if (mode === 'rh') {
-    rhOut = H.rhFromDewPoint(T, TD, kind);
-    e = H.vaporPressure(TD, kind);
-    temp = T;
-  } else if (mode === 'td') {
-    tdOut = H.dewPointFromRh(T, RH);
-    tfOut = H.frostPointFromRh(T, RH);
-    e = (RH / 100) * H.svpWater(T);
-    temp = T;
-  } else {
-    tOut = H.tempFromRhDewPoint(RH, TD, kind);
-    e = H.vaporPressure(TD, kind);
-    temp = tOut;
-  }
-  const pointLabel = kind === 'dew' ? '노점 Td' : '상점 Tf';
-
-  return (
-    <>
-      <Card title="무엇을 계산할까요?">
-        <Segmented
-          value={mode}
-          onChange={setMode}
-          options={[
-            { key: 'rh', label: '습도 (T+Td)' },
-            { key: 'td', label: '노점 (T+RH)' },
-            { key: 't', label: '온도 (RH+Td)' },
-          ]}
-        />
-        {mode !== 'td' && (
-          <>
-            <Text style={[s.label, { marginTop: 12 }]}>0 °C 이하 입력값의 의미</Text>
-            <Segmented
-              value={kind}
-              onChange={setKind}
-              options={[
-                { key: 'dew', label: '노점 (과냉각 물)' },
-                { key: 'frost', label: '상점 (얼음)' },
-              ]}
-            />
-          </>
-        )}
-      </Card>
-
-      <Card title="입력">
-        {mode !== 't' && <Field label="온도 T" unit="°C" value={t} onChange={setT} />}
-        {mode !== 'td' && <Field label={pointLabel} unit="°C" value={td} onChange={setTd} />}
-        {mode !== 'rh' && <Field label="상대습도 RH" unit="%RH" value={rh} onChange={setRh} />}
-        <Field label="대기압 (혼합비 계산용)" unit="hPa" value={p} onChange={setP} />
-      </Card>
-
-      <Card
-        title="결과"
-        note="Hardy(1998) ITS-90 포화수증기압 식 사용. RH는 WMO 관례대로 물 기준. 적용 범위 −100 ~ +100 °C."
-      >
-        {mode === 'rh' && <Result big label="상대습도" value={fmt(rhOut, 2)} unit="%RH" />}
-        {mode === 'td' && (
-          <>
-            <Result big label="노점 (물)" value={fmt(tdOut, 2)} unit="°C" />
-            {Number.isFinite(tfOut) && <Result label="상점 (얼음)" value={fmt(tfOut, 2)} unit="°C" />}
-          </>
-        )}
-        {mode === 't' && <Result big label="온도" value={fmt(tOut, 2)} unit="°C" />}
-        <Result label="수증기압 e" value={fmt(e / 100, 3)} unit="hPa" />
-        <Result label="포화수증기압 ew(T)" value={fmt(H.svpWater(temp) / 100, 3)} unit="hPa" />
-        <Result label="절대습도" value={fmt(H.absoluteHumidity(temp, e), 3)} unit="g/m³" />
-        <Result label="혼합비" value={fmt(H.mixingRatio(e, P), 3)} unit="g/kg" />
-      </Card>
-    </>
-  );
-}
-
-// ---------- 오차 / 보정 ----------
-
-function ErrorScreen() {
-  const [ind, setInd] = useState('');
-  const [ref, setRef] = useState('');
-  const [span, setSpan] = useState('');
-  const [tol, setTol] = useState('');
-  const r = errorOf(num(ind), num(ref));
-  const SPAN = num(span), TOL = num(tol);
-  const pass = Number.isFinite(TOL) && Number.isFinite(r.error) ? Math.abs(r.error) <= TOL : null;
-
+  const [t, setT] = useState('');
+  const [dp, setDp] = useState('');
+  const rh = rhFromDewPoint(num(t), num(dp));
   return (
     <>
       <Card title="입력">
-        <Field label="지시값 (UUC)" value={ind} onChange={setInd} />
-        <Field label="기준값 (STD)" value={ref} onChange={setRef} />
-        <Field label="스팬 (선택, %FS 계산)" value={span} onChange={setSpan} />
-        <Field label="허용오차 ± (선택)" value={tol} onChange={setTol} />
-      </Card>
-      <Card title="결과" note="오차 = 지시값 − 기준값,  보정값 = 기준값 − 지시값">
-        <Result big label="오차" value={fmt(r.error, 4)} />
-        <Result label="보정값" value={fmt(r.correction, 4)} />
-        <Result label="%Reading" value={fmt(r.percentOfReading, 3)} unit="%" />
-        <Result label="%FS" value={fmt((r.error / SPAN) * 100, 3)} unit="%" />
-        {pass !== null && (
-          <Text style={[s.verdict, { color: pass ? '#15803d' : '#b91c1c' }]}>
-            {pass ? '합격 (허용오차 이내)' : '불합격 (허용오차 초과)'}
-          </Text>
-        )}
-      </Card>
-    </>
-  );
-}
-
-// ---------- 반복 측정 통계 ----------
-
-function StatsScreen() {
-  const [text, setText] = useState('');
-  const d = describe(parseList(text));
-  return (
-    <>
-      <Card title="측정값 입력" note="쉼표, 공백, 줄바꿈으로 구분">
-        <TextInput
-          style={[s.input, s.multiline]}
-          multiline
-          value={text}
-          onChangeText={setText}
-          placeholder={'25.01, 25.03, 24.99\n25.02 25.00'}
-          placeholderTextColor="#9aa4b2"
-          keyboardType="numbers-and-punctuation"
-        />
-      </Card>
-      <Card title="결과" note="표준편차는 표본(n−1) 기준, A형 표준불확도 = s / √n">
-        <Result label="개수 n" value={d ? String(d.n) : '—'} />
-        <Result big label="평균" value={d ? fmt(d.mean, 5) : '—'} />
-        <Result label="표준편차 s" value={d ? fmt(d.stdev, 5) : '—'} />
-        <Result label="A형 불확도" value={d ? fmt(d.typeA, 5) : '—'} />
-        <Result label="최소 / 최대" value={d ? `${fmt(d.min, 4)} / ${fmt(d.max, 4)}` : '—'} />
-        <Result label="범위" value={d ? fmt(d.max - d.min, 4) : '—'} />
-      </Card>
-    </>
-  );
-}
-
-// ---------- 선형 보간 ----------
-
-function InterpScreen() {
-  const [x1, setX1] = useState('');
-  const [y1, setY1] = useState('');
-  const [x2, setX2] = useState('');
-  const [y2, setY2] = useState('');
-  const [x, setX] = useState('');
-  const y = interpolate(num(x1), num(y1), num(x2), num(y2), num(x));
-  return (
-    <>
-      <Card title="교정점" note="예: 성적서의 두 교정점 사이에서 보정값 구하기">
-        <View style={s.pair}>
-          <View style={s.half}><Field label="x₁" value={x1} onChange={setX1} /></View>
-          <View style={s.half}><Field label="y₁" value={y1} onChange={setY1} /></View>
-        </View>
-        <View style={s.pair}>
-          <View style={s.half}><Field label="x₂" value={x2} onChange={setX2} /></View>
-          <View style={s.half}><Field label="y₂" value={y2} onChange={setY2} /></View>
-        </View>
-        <Field label="구할 지점 x" value={x} onChange={setX} />
+        <Field label="온도" unit="°C" value={t} onChange={setT} />
+        <Field label="DP (노점)" unit="°C" value={dp} onChange={setDp} />
       </Card>
       <Card title="결과">
-        <Result big label="y" value={fmt(y, 5)} />
+        <Result big label="상대습도" value={fmt(rh, 2)} unit="%RH" />
       </Card>
+    </>
+  );
+}
+
+// ---------- 진동 ----------
+
+function VibrationScreen() {
+  const [sens, setSens] = useState<Sensitivities>({});
+  const [loaded, setLoaded] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<Sensitivities>({});
+  const [freq, setFreq] = useState<number>(FREQUENCIES[0]);
+  const [ind, setInd] = useState('');
+
+  useEffect(() => {
+    loadSensitivities().then((v) => {
+      setSens(v);
+      setLoaded(true);
+    });
+  }, []);
+
+  const startEdit = () => {
+    setDraft({ ...sens });
+    setEditing(true);
+  };
+  const save = async () => {
+    await saveSensitivities(draft);
+    setSens(draft);
+    setEditing(false);
+  };
+
+  if (editing) {
+    return (
+      <Card title="기준기 감도 설정">
+        {FREQUENCIES.map((f) => (
+          <View key={f} style={s.sensRow}>
+            <Text style={s.sensFreq}>{f} Hz</Text>
+            <TextInput
+              style={[s.input, s.sensInput]}
+              value={draft[f] ?? ''}
+              onChangeText={(v) => setDraft((d) => ({ ...d, [f]: v }))}
+              keyboardType="numbers-and-punctuation"
+              placeholder="감도"
+              placeholderTextColor="#9aa4b2"
+              selectTextOnFocus
+            />
+          </View>
+        ))}
+        <View style={s.btnRow}>
+          <Pressable style={[s.btn, s.btnGhost]} onPress={() => setEditing(false)}>
+            <Text style={s.btnGhostText}>취소</Text>
+          </Pressable>
+          <Pressable style={s.btn} onPress={save}>
+            <Text style={s.btnText}>저장</Text>
+          </Pressable>
+        </View>
+      </Card>
+    );
+  }
+
+  const S = num(sens[freq] ?? '');
+  const result = vibrationResult(num(ind), S);
+
+  return (
+    <>
+      <Card title="주파수 (Hz)">
+        <View style={s.chips}>
+          {FREQUENCIES.map((f) => (
+            <Pressable
+              key={f}
+              onPress={() => setFreq(f)}
+              style={[s.chip, freq === f && s.chipOn, !sens[f] && loaded && s.chipEmpty]}
+            >
+              <Text style={[s.chipText, freq === f && s.chipTextOn]}>{f}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </Card>
+      <Card title="입력">
+        <Field label="지시값" value={ind} onChange={setInd} />
+        <Result label={`기준기 감도 @ ${freq} Hz`} value={Number.isFinite(S) ? String(sens[freq]) : '미설정'} />
+      </Card>
+      <Card title="결과" note={`지시값 ÷ 기준기 감도 × ${SQRT2} ÷ ${GRAVITY}`}>
+        <Result big label="결과" value={fmt(result, 4)} />
+      </Card>
+      <Pressable style={[s.btn, s.btnGhost]} onPress={startEdit}>
+        <Text style={s.btnGhostText}>기준기 감도 설정</Text>
+      </Pressable>
     </>
   );
 }
@@ -267,9 +176,7 @@ function InterpScreen() {
 
 const TABS = [
   { key: 'hum', label: '습도', Screen: HumidityScreen },
-  { key: 'err', label: '오차', Screen: ErrorScreen },
-  { key: 'stat', label: '통계', Screen: StatsScreen },
-  { key: 'interp', label: '보간', Screen: InterpScreen },
+  { key: 'vib', label: '진동', Screen: VibrationScreen },
 ] as const;
 
 export default function App() {
@@ -315,15 +222,7 @@ const s = StyleSheet.create({
     flex: 1, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 12,
     paddingVertical: 10, fontSize: 18, color: C.ink, backgroundColor: '#f8fafc',
   },
-  multiline: { minHeight: 120, textAlignVertical: 'top', fontSize: 16 },
   unit: { marginLeft: 8, width: 48, fontSize: 15, color: C.sub },
-  pair: { flexDirection: 'row', gap: 10 },
-  half: { flex: 1 },
-  seg: { flexDirection: 'row', backgroundColor: '#eef2f7', borderRadius: 10, padding: 3 },
-  segItem: { flex: 1, paddingVertical: 9, borderRadius: 8, alignItems: 'center' },
-  segItemOn: { backgroundColor: '#fff', shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 3, elevation: 1 },
-  segText: { fontSize: 13, color: C.sub },
-  segTextOn: { color: C.ink, fontWeight: '700' },
   resultRow: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline',
     paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: '#f1f5f9',
@@ -332,7 +231,23 @@ const s = StyleSheet.create({
   resultValue: { fontSize: 16, color: C.ink, fontVariant: ['tabular-nums'] },
   resultBig: { fontSize: 28, fontWeight: '700', color: C.accent, fontVariant: ['tabular-nums'] },
   resultUnit: { fontSize: 14, color: C.sub, fontWeight: '400' },
-  verdict: { marginTop: 10, fontSize: 16, fontWeight: '700', textAlign: 'center' },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: {
+    minWidth: 58, paddingVertical: 9, paddingHorizontal: 10, borderRadius: 9, alignItems: 'center',
+    backgroundColor: '#eef2f7', borderWidth: 1, borderColor: '#eef2f7',
+  },
+  chipOn: { backgroundColor: C.accent, borderColor: C.accent },
+  chipEmpty: { borderColor: '#fca5a5', borderStyle: 'dashed' },
+  chipText: { fontSize: 15, color: C.ink, fontVariant: ['tabular-nums'] },
+  chipTextOn: { color: '#fff', fontWeight: '700' },
+  sensRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
+  sensFreq: { width: 80, fontSize: 15, color: C.ink, fontVariant: ['tabular-nums'] },
+  sensInput: { paddingVertical: 8, fontSize: 16 },
+  btnRow: { flexDirection: 'row', gap: 10, marginTop: 8 },
+  btn: { flex: 1, backgroundColor: C.accent, borderRadius: 10, paddingVertical: 13, alignItems: 'center' },
+  btnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  btnGhost: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.line },
+  btnGhostText: { color: C.ink, fontSize: 16, fontWeight: '600' },
   tabbar: { flexDirection: 'row', backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: C.line },
   tab: { flex: 1, alignItems: 'center', paddingVertical: 12 },
   tabText: { fontSize: 15, color: C.sub },
