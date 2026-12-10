@@ -4,13 +4,13 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { rhFromDewPoint } from './src/humidity';
 import {
   loadNotes,
@@ -292,20 +292,29 @@ const TABS = [
 ] as const;
 
 export default function App() {
+  return (
+    <SafeAreaProvider>
+      <Main />
+    </SafeAreaProvider>
+  );
+}
+
+function Main() {
+  const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<(typeof TABS)[number]['key']>('hum');
   const Current = TABS.find((t) => t.key === tab)!.Screen;
   return (
-    <SafeAreaView style={s.root}>
+    <View style={[s.root, { paddingTop: insets.top }]}>
       <StatusBar style="light" />
       <View style={s.header}>
         <Text style={s.title}>교정 계산기</Text>
       </View>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
           <Current />
         </ScrollView>
       </KeyboardAvoidingView>
-      <View style={s.tabbar}>
+      <View style={[s.tabbar, { paddingBottom: insets.bottom }]}>
         {TABS.map((t) => (
           <Pressable key={t.key} style={s.tab} onPress={() => setTab(t.key)}>
             <Text style={[s.tabText, tab === t.key && s.tabTextOn]}>{t.label}</Text>
@@ -313,14 +322,14 @@ export default function App() {
           </Pressable>
         ))}
       </View>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const C = { bg: '#f3f5f8', ink: '#0f172a', sub: '#64748b', line: '#e2e8f0', accent: '#1d4ed8' };
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: C.bg, paddingTop: Platform.OS === 'android' ? 32 : 0 },
+  root: { flex: 1, backgroundColor: C.ink },
   header: { backgroundColor: C.ink, paddingHorizontal: 20, paddingVertical: 14 },
   title: { color: '#fff', fontSize: 20, fontWeight: '700' },
   body: { padding: 16, paddingBottom: 32, gap: 12 },
