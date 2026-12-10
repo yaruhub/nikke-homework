@@ -21,6 +21,12 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "70924587-29b0-4ca0-9607-e12b5f1edec1"
+      }
+    },
+    "owner": "yoruhubs"
   }
 }
