@@ -17,3 +17,22 @@ export async function loadSensitivities(): Promise<Sensitivities> {
 export async function saveSensitivities(v: Sensitivities): Promise<void> {
   await AsyncStorage.setItem(KEY, JSON.stringify(v));
 }
+
+// ---------- 메모 ----------
+
+const NOTES_KEY = 'notes.v1';
+
+export type Note = { id: string; title: string; body: string; updatedAt: number };
+
+export async function loadNotes(): Promise<Note[]> {
+  try {
+    const raw = await AsyncStorage.getItem(NOTES_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveNotes(notes: Note[]): Promise<void> {
+  await AsyncStorage.setItem(NOTES_KEY, JSON.stringify(notes));
+}

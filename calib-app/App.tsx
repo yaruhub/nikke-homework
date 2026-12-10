@@ -12,7 +12,14 @@ import {
   View,
 } from 'react-native';
 import { rhFromDewPoint } from './src/humidity';
-import { loadSensitivities, saveSensitivities, type Sensitivities } from './src/storage';
+import {
+  loadNotes,
+  loadSensitivities,
+  saveNotes,
+  saveSensitivities,
+  type Note,
+  type Sensitivities,
+} from './src/storage';
 import { FREQUENCIES, GRAVITY, SQRT2, vibrationResult } from './src/vibration';
 
 // ---------- 공통 UI ----------
@@ -129,10 +136,10 @@ function VibrationScreen() {
           </View>
         ))}
         <View style={s.btnRow}>
-          <Pressable style={[s.btn, s.btnGhost]} onPress={() => setEditing(false)}>
+          <Pressable style={[s.btn, s.btnGhost, s.grow]} onPress={() => setEditing(false)}>
             <Text style={s.btnGhostText}>취소</Text>
           </Pressable>
-          <Pressable style={s.btn} onPress={save}>
+          <Pressable style={[s.btn, s.grow]} onPress={save}>
             <Text style={s.btnText}>저장</Text>
           </Pressable>
         </View>
@@ -163,11 +170,115 @@ function VibrationScreen() {
         <Result label={`기준기 감도 @ ${freq} Hz`} value={Number.isFinite(S) ? String(sens[freq]) : '미설정'} />
       </Card>
       <Card title="결과" note={`지시값 ÷ 기준기 감도 × ${SQRT2} ÷ ${GRAVITY}`}>
-        <Result big label="결과" value={fmt(result, 4)} />
+        <Result big label="결과" value={fmt(result, 4)} unit="g (peak)" />
       </Card>
       <Pressable style={[s.btn, s.btnGhost]} onPress={startEdit}>
         <Text style={s.btnGhostText}>기준기 감도 설정</Text>
       </Pressable>
+    </>
+  );
+}
+
+// ---------- 메모 ----------
+
+function NotesScreen() {
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [query, setQuery] = useState('');
+  const [editing, setEditing] = useState<Note | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    loadNotes().then(setNotes);
+  }, []);
+
+  const persist = async (next: Note[]) => {
+    setNotes(next);
+    await saveNotes(next);
+  };
+
+  const open = (n: Note | null) => {
+    setConfirmDelete(false);
+    setEditing(n ?? { id: String(Date.now()), title: '', body: '', updatedAt: 0 });
+  };
+
+  const save = async () => {
+    if (!editing) return;
+    const n = { ...editing, title: editing.title.trim() || '제목 없음', updatedAt: Date.now() };
+    await persist([n, ...notes.filter((x) => x.id !== n.id)]);
+    setEditing(null);
+  };
+
+  const remove = async () => {
+    if (!editing) return;
+    if (!confirmDelete) return setConfirmDelete(true);
+    await persist(notes.filter((x) => x.id !== editing.id));
+    setEditing(null);
+  };
+
+  if (editing) {
+    const isNew = !notes.some((x) => x.id === editing.id);
+    return (
+      <View style={s.card}>
+        <TextInput
+          style={[s.input, s.noteTitleInput]}
+          value={editing.title}
+          onChangeText={(title) => setEditing({ ...editing, title })}
+          placeholder="제목 (예: 장비명 / 모델명)"
+          placeholderTextColor="#9aa4b2"
+        />
+        <TextInput
+          style={[s.input, s.noteBodyInput]}
+          value={editing.body}
+          onChangeText={(body) => setEditing({ ...editing, body })}
+          placeholder="내용"
+          placeholderTextColor="#9aa4b2"
+          multiline
+        />
+        <View style={s.btnRow}>
+          <Pressable style={[s.btn, s.btnGhost, s.grow]} onPress={() => setEditing(null)}>
+            <Text style={s.btnGhostText}>취소</Text>
+          </Pressable>
+          <Pressable style={[s.btn, s.grow]} onPress={save}>
+            <Text style={s.btnText}>저장</Text>
+          </Pressable>
+        </View>
+        {!isNew && (
+          <Pressable style={[s.btn, s.btnDanger, { marginTop: 10 }]} onPress={remove}>
+            <Text style={s.btnText}>{confirmDelete ? '정말 삭제할까요? 한 번 더 누르세요' : '삭제'}</Text>
+          </Pressable>
+        )}
+      </View>
+    );
+  }
+
+  const q = query.trim().toLowerCase();
+  const shown = notes.filter(
+    (n) => !q || n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q),
+  );
+
+  return (
+    <>
+      <View style={s.notesTop}>
+        <TextInput
+          style={[s.input, { fontSize: 16, minWidth: 0 }]}
+          value={query}
+          onChangeText={setQuery}
+          placeholder="검색"
+          placeholderTextColor="#9aa4b2"
+        />
+        <Pressable style={[s.btn, s.newBtn]} onPress={() => open(null)}>
+          <Text style={s.btnText}>+ 새 메모</Text>
+        </Pressable>
+      </View>
+      {shown.length === 0 && (
+        <Text style={s.empty}>{notes.length === 0 ? '메모가 없습니다.' : '검색 결과가 없습니다.'}</Text>
+      )}
+      {shown.map((n) => (
+        <Pressable key={n.id} style={s.card} onPress={() => open(n)}>
+          <Text style={s.noteTitle} numberOfLines={1}>{n.title}</Text>
+          {n.body ? <Text style={s.notePreview} numberOfLines={2}>{n.body}</Text> : null}
+        </Pressable>
+      ))}
     </>
   );
 }
@@ -177,6 +288,7 @@ function VibrationScreen() {
 const TABS = [
   { key: 'hum', label: '습도', Screen: HumidityScreen },
   { key: 'vib', label: '진동', Screen: VibrationScreen },
+  { key: 'notes', label: '메모', Screen: NotesScreen },
 ] as const;
 
 export default function App() {
@@ -241,13 +353,22 @@ const s = StyleSheet.create({
   chipText: { fontSize: 15, color: C.ink, fontVariant: ['tabular-nums'] },
   chipTextOn: { color: '#fff', fontWeight: '700' },
   sensRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-  sensFreq: { width: 80, fontSize: 15, color: C.ink, fontVariant: ['tabular-nums'] },
-  sensInput: { paddingVertical: 8, fontSize: 16 },
+  sensFreq: { width: 96, flexShrink: 0, fontSize: 15, color: C.ink, fontVariant: ['tabular-nums'] },
+  sensInput: { paddingVertical: 8, fontSize: 16, minWidth: 0 },
   btnRow: { flexDirection: 'row', gap: 10, marginTop: 8 },
-  btn: { flex: 1, backgroundColor: C.accent, borderRadius: 10, paddingVertical: 13, alignItems: 'center' },
+  grow: { flex: 1 },
+  btn: { backgroundColor: C.accent, borderRadius: 10, paddingVertical: 13, alignItems: 'center' },
   btnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
   btnGhost: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.line },
   btnGhostText: { color: C.ink, fontSize: 16, fontWeight: '600' },
+  btnDanger: { backgroundColor: '#b91c1c' },
+  notesTop: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  newBtn: { paddingHorizontal: 16, flexShrink: 0 },
+  empty: { textAlign: 'center', color: C.sub, marginTop: 24, fontSize: 15 },
+  noteTitle: { fontSize: 17, fontWeight: '700', color: C.ink },
+  notePreview: { fontSize: 14, color: C.sub, marginTop: 4, lineHeight: 20 },
+  noteTitleInput: { flex: 0, fontSize: 18, fontWeight: '700', marginBottom: 10 },
+  noteBodyInput: { flex: 0, minHeight: 320, fontSize: 16, lineHeight: 23, textAlignVertical: 'top' },
   tabbar: { flexDirection: 'row', backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: C.line },
   tab: { flex: 1, alignItems: 'center', paddingVertical: 12 },
   tabText: { fontSize: 15, color: C.sub },
