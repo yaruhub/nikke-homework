@@ -22,7 +22,16 @@ export async function saveSensitivities(v: Sensitivities): Promise<void> {
 
 const NOTES_KEY = 'notes.v1';
 
-export type Note = { id: string; title: string; body: string; updatedAt: number };
+export type NoteCategory = 'device' | 'vendor';
+
+/** category가 없는 예전 메모는 기기 메모로 취급 */
+export type Note = {
+  id: string;
+  title: string;
+  body: string;
+  updatedAt: number;
+  category?: NoteCategory;
+};
 
 export async function loadNotes(): Promise<Note[]> {
   try {

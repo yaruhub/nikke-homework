@@ -18,6 +18,7 @@ import {
   saveNotes,
   saveSensitivities,
   type Note,
+  type NoteCategory,
   type Sensitivities,
 } from './src/storage';
 import { FREQUENCIES, GRAVITY, SQRT2, vibrationResult } from './src/vibration';
@@ -181,9 +182,15 @@ function VibrationScreen() {
 
 // ---------- 메모 ----------
 
+const NOTE_CATS: { key: NoteCategory; label: string }[] = [
+  { key: 'device', label: '기기 메모' },
+  { key: 'vendor', label: '업체 메모' },
+];
+
 function NotesScreen() {
   const [notes, setNotes] = useState<Note[]>([]);
   const [query, setQuery] = useState('');
+  const [cat, setCat] = useState<NoteCategory>('device');
   const [editing, setEditing] = useState<Note | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -198,7 +205,7 @@ function NotesScreen() {
 
   const open = (n: Note | null) => {
     setConfirmDelete(false);
-    setEditing(n ?? { id: String(Date.now()), title: '', body: '', updatedAt: 0 });
+    setEditing(n ?? { id: String(Date.now()), title: '', body: '', updatedAt: 0, category: cat });
   };
 
   const save = async () => {
@@ -223,7 +230,7 @@ function NotesScreen() {
           style={[s.input, s.noteTitleInput]}
           value={editing.title}
           onChangeText={(title) => setEditing({ ...editing, title })}
-          placeholder="제목 (예: 장비명 / 모델명)"
+          placeholder={editing.category === 'vendor' ? '제목 (예: 업체명)' : '제목 (예: 장비명 / 모델명)'}
           placeholderTextColor="#9aa4b2"
         />
         <TextInput
@@ -252,12 +259,24 @@ function NotesScreen() {
   }
 
   const q = query.trim().toLowerCase();
-  const shown = notes.filter(
+  const inCat = notes.filter((n) => (n.category ?? 'device') === cat);
+  const shown = inCat.filter(
     (n) => !q || n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q),
   );
 
   return (
     <>
+      <View style={s.seg}>
+        {NOTE_CATS.map((c) => (
+          <Pressable
+            key={c.key}
+            onPress={() => setCat(c.key)}
+            style={[s.segItem, cat === c.key && s.segItemOn]}
+          >
+            <Text style={[s.segText, cat === c.key && s.segTextOn]}>{c.label}</Text>
+          </Pressable>
+        ))}
+      </View>
       <View style={s.notesTop}>
         <TextInput
           style={[s.input, { fontSize: 16, minWidth: 0 }]}
@@ -271,7 +290,7 @@ function NotesScreen() {
         </Pressable>
       </View>
       {shown.length === 0 && (
-        <Text style={s.empty}>{notes.length === 0 ? '메모가 없습니다.' : '검색 결과가 없습니다.'}</Text>
+        <Text style={s.empty}>{inCat.length === 0 ? '메모가 없습니다.' : '검색 결과가 없습니다.'}</Text>
       )}
       {shown.map((n) => (
         <Pressable key={n.id} style={s.card} onPress={() => open(n)}>
@@ -371,7 +390,12 @@ const s = StyleSheet.create({
   btnGhost: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.line },
   btnGhostText: { color: C.ink, fontSize: 16, fontWeight: '600' },
   btnDanger: { backgroundColor: '#b91c1c' },
-  notesTop: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  notesTop: { flexDirection: 'row', gap: 10, alignItems: 'center', marginTop: 4 },
+  seg: { flexDirection: 'row', backgroundColor: '#e2e8f0', borderRadius: 12, padding: 4, marginTop: 4 },
+  segItem: { flex: 1, paddingVertical: 11, borderRadius: 9, alignItems: 'center' },
+  segItemOn: { backgroundColor: '#fff', shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 3, elevation: 1 },
+  segText: { fontSize: 15, color: C.sub },
+  segTextOn: { color: C.ink, fontWeight: '700' },
   newBtn: { paddingHorizontal: 16, flexShrink: 0 },
   empty: { textAlign: 'center', color: C.sub, marginTop: 24, fontSize: 15 },
   noteTitle: { fontSize: 17, fontWeight: '700', color: C.ink },
