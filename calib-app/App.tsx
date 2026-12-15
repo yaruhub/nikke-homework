@@ -1,15 +1,13 @@
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { KeyboardAwareScrollView, KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { rhFromDewPoint } from './src/humidity';
 import {
@@ -31,7 +29,14 @@ const num = (s: string) => {
 };
 const fmt = (v: number, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
 
-function Field(props: { label: string; unit?: string; value: string; onChange: (s: string) => void }) {
+function Field(props: {
+  label: string;
+  unit?: string;
+  value: string;
+  onChange: (s: string) => void;
+  /** 양수만 입력하는 칸은 숫자 키패드 사용 */
+  numeric?: boolean;
+}) {
   return (
     <View style={s.field}>
       <Text style={s.label}>{props.label}</Text>
@@ -40,10 +45,9 @@ function Field(props: { label: string; unit?: string; value: string; onChange: (
           style={s.input}
           value={props.value}
           onChangeText={props.onChange}
-          keyboardType="numbers-and-punctuation"
+          keyboardType={props.numeric ? 'decimal-pad' : 'numbers-and-punctuation'}
           placeholder="0"
           placeholderTextColor="#9aa4b2"
-          selectTextOnFocus
         />
         {props.unit ? <Text style={s.unit}>{props.unit}</Text> : null}
       </View>
@@ -101,6 +105,7 @@ function VibrationScreen() {
   const [draft, setDraft] = useState<Sensitivities>({});
   const [freq, setFreq] = useState<number>(FREQUENCIES[0]);
   const [ind, setInd] = useState('');
+  const sensRefs = useRef<({ focus: () => void } | null)[]>([]);
 
   useEffect(() => {
     loadSensitivities().then((v) => {
@@ -122,20 +127,28 @@ function VibrationScreen() {
   if (editing) {
     return (
       <Card title="기준기 감도 설정">
-        {FREQUENCIES.map((f) => (
-          <View key={f} style={s.sensRow}>
-            <Text style={s.sensFreq}>{f} Hz</Text>
-            <TextInput
-              style={[s.input, s.sensInput]}
-              value={draft[f] ?? ''}
-              onChangeText={(v) => setDraft((d) => ({ ...d, [f]: v }))}
-              keyboardType="numbers-and-punctuation"
-              placeholder="감도"
-              placeholderTextColor="#9aa4b2"
-              selectTextOnFocus
-            />
-          </View>
-        ))}
+        {FREQUENCIES.map((f, i) => {
+          const last = i === FREQUENCIES.length - 1;
+          return (
+            <View key={f} style={s.sensRow}>
+              <Text style={s.sensFreq}>{f} Hz</Text>
+              <TextInput
+                ref={(el) => {
+                  sensRefs.current[i] = el;
+                }}
+                style={[s.input, s.sensInput]}
+                value={draft[f] ?? ''}
+                onChangeText={(v) => setDraft((d) => ({ ...d, [f]: v }))}
+                keyboardType="decimal-pad"
+                returnKeyType={last ? 'done' : 'next'}
+                submitBehavior={last ? 'blurAndSubmit' : 'submit'}
+                onSubmitEditing={() => sensRefs.current[i + 1]?.focus()}
+                placeholder="감도"
+                placeholderTextColor="#9aa4b2"
+              />
+            </View>
+          );
+        })}
         <View style={s.btnRow}>
           <Pressable style={[s.btn, s.btnGhost, s.grow]} onPress={() => setEditing(false)}>
             <Text style={s.btnGhostText}>취소</Text>
@@ -167,7 +180,7 @@ function VibrationScreen() {
         </View>
       </Card>
       <Card title="입력">
-        <Field label="지시값" value={ind} onChange={setInd} />
+        <Field label="지시값" value={ind} onChange={setInd} numeric />
         <Result label={`기준기 감도 @ ${freq} Hz`} value={Number.isFinite(S) ? String(sens[freq]) : '미설정'} />
       </Card>
       <Card title="결과" note={`지시값 ÷ 기준기 감도 × ${SQRT2} ÷ ${GRAVITY}`}>
@@ -313,7 +326,9 @@ const TABS = [
 export default function App() {
   return (
     <SafeAreaProvider>
-      <Main />
+      <KeyboardProvider>
+        <Main />
+      </KeyboardProvider>
     </SafeAreaProvider>
   );
 }
@@ -328,11 +343,14 @@ function Main() {
       <View style={s.header}>
         <Text style={s.title}>교정 계산기</Text>
       </View>
-      <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
-          <Current />
-        </ScrollView>
-      </KeyboardAvoidingView>
+      <KeyboardAwareScrollView
+        style={{ flex: 1, backgroundColor: C.bg }}
+        contentContainerStyle={s.body}
+        keyboardShouldPersistTaps="handled"
+        bottomOffset={24}
+      >
+        <Current />
+      </KeyboardAwareScrollView>
       <View style={[s.tabbar, { paddingBottom: insets.bottom }]}>
         {TABS.map((t) => (
           <Pressable key={t.key} style={s.tab} onPress={() => setTab(t.key)}>
